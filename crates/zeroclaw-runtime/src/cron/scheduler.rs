@@ -38,10 +38,20 @@ const CRON_AGENT_DEFAULT_EXCLUDED_TOOLS: &[&str] = &[
 /// to connected dashboard/SSE clients.
 pub type EventBroadcast = Option<tokio::sync::broadcast::Sender<serde_json::Value>>;
 
+/// Quiet sentinels the model emits when it has nothing to report: the
+/// `NO_REPLY` forms and the heartbeat worker's `HEARTBEAT_OK`
+/// acknowledgement. Callers use this to withhold a reply or an announcement
+/// instead of delivering the sentinel verbatim.
 #[must_use]
 pub fn is_no_reply_sentinel(output: &str) -> bool {
     let trimmed = output.trim();
     if trimmed.eq_ignore_ascii_case("NO_REPLY") {
+        return true;
+    }
+    // The heartbeat prompt asks for this exact acknowledgement when a tick
+    // has nothing worth reporting. It is quiet in every reply context: the
+    // channel reply path, the heartbeat delivery path and cron announcements.
+    if trimmed.eq_ignore_ascii_case("HEARTBEAT_OK") {
         return true;
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -67,7 +77,8 @@ pub fn is_no_reply_sentinel(output: &str) -> bool {
 pub enum AnnounceDecision {
     /// Send the output to the configured channel.
     Deliver,
-    /// Suppress delivery: the output is a quiet `NO_REPLY` sentinel.
+    /// Suppress delivery: the output is a quiet sentinel (`NO_REPLY` or
+    /// `HEARTBEAT_OK`).
     SuppressNoReply,
 }
 
@@ -80,7 +91,7 @@ impl AnnounceDecision {
 }
 
 /// Decide whether an announce-mode output should be delivered or suppressed.
-/// Suppresses only the *quiet* `NO_REPLY` forms (see [`is_no_reply_sentinel`]);
+/// Suppresses only the *quiet* sentinel forms (see [`is_no_reply_sentinel`]);
 /// failure/refusal kinds and all real content are delivered.
 #[must_use]
 pub fn announce_delivery_decision(output: &str) -> AnnounceDecision {
@@ -1544,7 +1555,7 @@ async fn deliver_if_configured(
             ::zeroclaw_log::Event::new(module_path!(), ::zeroclaw_log::Action::Note)
                 .with_outcome(::zeroclaw_log::EventOutcome::Success)
                 .with_attrs(::serde_json::json!({"job_id": job.id})),
-            "Cron job returned NO_REPLY sentinel — skipping delivery"
+            "Cron job returned a quiet sentinel (NO_REPLY/HEARTBEAT_OK) — skipping delivery"
         );
         return Ok(DeliveryDisposition::Skipped);
     }
@@ -1771,6 +1782,17 @@ mod tests {
         // Trim tolerance.
         assert!(is_no_reply_sentinel("  NO_REPLY  "));
         assert!(is_no_reply_sentinel("\nNO_REPLY\n"));
+    }
+
+    #[test]
+    fn is_no_reply_sentinel_matches_heartbeat_ok_acknowledgement() {
+        assert!(is_no_reply_sentinel("HEARTBEAT_OK"));
+        assert!(is_no_reply_sentinel("heartbeat_ok"));
+        assert!(is_no_reply_sentinel("  HEARTBEAT_OK\n"));
+        // Only the exact sentinel is quiet; a prefix followed by real content
+        // is delivered.
+        assert!(!is_no_reply_sentinel("HEARTBEAT_OK, but disk is 90% full"));
+        assert!(!is_no_reply_sentinel("the heartbeat_ok flag is set"));
     }
 
     #[test]
@@ -4351,6 +4373,7 @@ mod tests {
             "NO_REPLY",
             "NO_REPLY: nothing to report",
             "NO_REPLY[INFO]: healthy",
+            "HEARTBEAT_OK",
         ] {
             let before = DELIVERED.load(SeqCst);
             deliver_if_configured(&config, &job, quiet).await.unwrap();
@@ -4392,6 +4415,17 @@ mod tests {
         // NO_REPLY heartbeat: suppressed.
         assert!(!announce_delivery_decision("NO_REPLY").should_deliver());
         assert!(!announce_delivery_decision("NO_REPLY[INFO]: all good").should_deliver());
+        // HEARTBEAT_OK acknowledgement: suppressed, like NO_REPLY. The heartbeat
+        // prompt asks for it when a tick has nothing worth reporting; delivering
+        // it spams the target channel with a literal sentinel.
+        assert!(!announce_delivery_decision("HEARTBEAT_OK").should_deliver());
+        assert!(!announce_delivery_decision("  heartbeat_ok\n").should_deliver());
+        // Only the exact sentinel is quiet: a sentinel prefix with real content
+        // is delivered.
+        assert!(
+            announce_delivery_decision("HEARTBEAT_OK, but disk is 90% full").should_deliver(),
+            "a sentinel prefix followed by real content must be delivered"
+        );
         // Non-sentinel heartbeat output: delivered.
         assert!(announce_delivery_decision("disk usage 42%").should_deliver());
         // Empty-output fallback string the worker builds: must deliver.

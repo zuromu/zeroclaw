@@ -11478,7 +11478,7 @@ async fn process_channel_message_body(
                         "sender": msg.sender,
                         "message_id": msg.id,
                     })),
-                "reply not sent: the model answered NO_REPLY"
+                "reply not sent: the model answered with a quiet sentinel"
             );
             if !history_resync_failed {
                 if ctx.agent_cfg.resolved.keep_tool_context_turns > 0 {
