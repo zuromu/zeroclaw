@@ -181,8 +181,62 @@ pub(crate) fn deferred_search_score(name: &str, description: &str, terms: &[Stri
     let haystack = format!("{name} {description}").to_ascii_lowercase();
     terms
         .iter()
-        .filter(|term| haystack.contains(term.as_str()))
+        .filter(|term| {
+            let term = term.as_str();
+            !is_search_stopword(term) && haystack.contains(term)
+        })
         .count()
+}
+
+fn is_search_stopword(term: &str) -> bool {
+    matches!(
+        term,
+        "a" | "an"
+            | "the"
+            | "in"
+            | "for"
+            | "to"
+            | "of"
+            | "by"
+            | "on"
+            | "at"
+            | "is"
+            | "it"
+            | "and"
+            | "or"
+            | "with"
+            | "from"
+            | "that"
+            | "this"
+            | "be"
+            | "as"
+            | "are"
+            | "was"
+            | "were"
+            | "but"
+            | "not"
+            | "do"
+            | "does"
+            | "did"
+            | "has"
+            | "have"
+            | "had"
+            | "if"
+            | "then"
+            | "so"
+            | "up"
+            | "out"
+            | "its"
+            | "into"
+            | "than"
+            | "too"
+            | "can"
+            | "will"
+            | "just"
+            | "should"
+            | "would"
+            | "could"
+    )
 }
 
 // ── ActivatedToolSet ─────────────────────────────────────────────────────

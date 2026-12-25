@@ -901,6 +901,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn keyword_search_ranks_by_meaningful_terms() {
+        let activated = Arc::new(Mutex::new(ActivatedToolSet::new()));
+        let stubs = vec![
+            make_stub(
+                "files__list",
+                "List the files in a directory for the given path.",
+            ),
+            make_stub("github__create_pull_request", "Open a pull request."),
+        ];
+        let tool = ToolSearchTool::new(make_deferred_set(stubs).await, Arc::clone(&activated));
+        let result = tool
+            .execute(
+                serde_json::json!({"query": "open a pull request for the changes in the branch"}),
+            )
+            .await
+            .unwrap();
+        let schemas = returned_schemas(&result);
+        assert_eq!(schemas[0]["name"], "github__create_pull_request");
+    }
+
+    #[tokio::test]
     async fn keyword_search_recovers_poisoned_activated_lock() {
         let activated = Arc::new(Mutex::new(ActivatedToolSet::new()));
         let poisoned = Arc::clone(&activated);
